@@ -362,6 +362,15 @@ namespace QuantConnect.Api
                 : new { projectId, compileId, backtestName, parameters };
             TryJsonPost("backtests/create", out BacktestResponseWrapper result, payload);
 
+            if (result == null)
+            {
+                // api call failed
+                return null;
+            }
+
+            // place an empty place holder if the backtest was rejected so we can return any errors back to the user
+            result.Backtest ??= new Backtest();
+
             // Use API Response values for Backtest Values
             result.Backtest.Success = result.Success;
             result.Backtest.Errors = result.Errors;

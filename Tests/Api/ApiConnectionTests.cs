@@ -21,6 +21,7 @@ using NUnit.Framework;
 using System.Net.Http;
 using QuantConnect.Api;
 using System.Threading;
+using Newtonsoft.Json;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -90,6 +91,66 @@ namespace QuantConnect.Tests.API
             Assert.AreEqual("staging", server.GetRequestHeaders(() => connection.TryRequest(request, out AuthenticationResponse _))[ApiConnection.EnvironmentHeader]);
         }
 
+        [Test]
+        public void CreateBacktestReportsTheErrorsOfARejectedBacktest()
+        {
+            var backtest = CreateBacktest("{\"success\":false,\"errors\":[\"Backtest rejected\"]}");
+
+            Assert.IsNotNull(backtest);
+            Assert.IsFalse(backtest.Success);
+            CollectionAssert.AreEqual(new[] { "Backtest rejected" }, backtest.Errors);
+            Assert.IsNull(backtest.BacktestId);
+        }
+
+        [Test]
+        public void CreateBacktestReturnsTheCreatedBacktest()
+        {
+            var backtest = CreateBacktest("{\"success\":true,\"debugging\":true,\"backtest\":{\"backtestId\":\"id\"}}");
+
+            Assert.IsTrue(backtest.Success);
+            Assert.IsEmpty(backtest.Errors);
+            Assert.IsTrue(backtest.Debugging);
+            Assert.AreEqual("id", backtest.BacktestId);
+        }
+
+        [Test]
+        public void CreateBacktestReturnsNullIfTheRequestFails()
+        {
+            Assert.IsNull(CreateBacktest("<html>not json</html>"));
+        }
+
+        private static Backtest CreateBacktest(string response)
+        {
+            using var server = new HeadersServer(response);
+            using var api = new TestApi(server.Url);
+            var defaultSettings = JsonConvert.DefaultSettings;
+            try
+            {
+                api.Initialize(1, "token", null);
+
+                Backtest backtest = null;
+                server.GetRequestHeaders(() =>
+                {
+                    backtest = api.CreateBacktest(1, "compile", "name");
+                    return true;
+                });
+                return backtest;
+            }
+            finally
+            {
+                // the api initialization changes the global settings
+                JsonConvert.DefaultSettings = defaultSettings;
+            }
+        }
+
+        private sealed class TestApi(string url) : Api.Api
+        {
+            protected override ApiConnection CreateApiConnection(int userId, string token)
+            {
+                return new ApiConnection(userId, token, url);
+            }
+        }
+
         [TestCase(HttpRequestError.NameResolutionError, 2)]
         [TestCase(HttpRequestError.ConnectionError, 1)]
         public void RetriesOnlyNameResolutionErrors(HttpRequestError error, int expectedAttempts)
@@ -123,16 +184,18 @@ namespace QuantConnect.Tests.API
         }
 
         /// <summary>
-        /// Replies successfully to any request, giving access to the headers it was sent with
+        /// Replies to any request, successfully by default, giving access to the headers it was sent with
         /// </summary>
         private sealed class HeadersServer : IDisposable
         {
             private readonly HttpListener _listener = new();
+            private readonly string _response;
 
             public string Url { get; }
 
-            public HeadersServer()
+            public HeadersServer(string response = "{\"success\":true}")
             {
+                _response = response;
                 using (var portFinder = new TcpListener(IPAddress.Loopback, 0))
                 {
                     portFinder.Start();
@@ -164,7 +227,7 @@ namespace QuantConnect.Tests.API
                     var context = await _listener.GetContextAsync().ConfigureAwait(false);
                     var requestHeaders = context.Request.Headers;
                     context.Response.ContentType = "application/json";
-                    await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes("{\"success\":true}")).ConfigureAwait(false);
+                    await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(_response)).ConfigureAwait(false);
                     context.Response.Close();
                     return requestHeaders;
                 });

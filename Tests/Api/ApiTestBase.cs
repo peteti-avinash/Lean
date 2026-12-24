@@ -149,15 +149,7 @@ namespace QuantConnect.Tests.API
         {
             lock (_backtestCreateLock)
             {
-                try
-                {
-                    return ApiClient.CreateBacktest(projectId, compileId, backtestName, parameters);
-                }
-                catch (NullReferenceException)
-                {
-                    // the api refused the backtest, and the client doesn't expose why
-                    return RetryCreateBacktest(projectId, compileId, backtestName, parameters);
-                }
+                return RetryCreateBacktest(projectId, compileId, backtestName, parameters);
             }
         }
 
@@ -167,24 +159,16 @@ namespace QuantConnect.Tests.API
         /// </summary>
         private Backtest RetryCreateBacktest(int projectId, string compileId, string backtestName, Dictionary<string, string> parameters)
         {
-            object payload = parameters == null
-                ? new { projectId, compileId, backtestName }
-                : new { projectId, compileId, backtestName, parameters };
-
-            using var connection = new ApiConnection(TestAccount, TestToken);
             var finish = DateTime.UtcNow.AddMinutes(2);
             while (true)
             {
-                using var request = ApiUtils.CreateJsonPostRequest("backtests/create", payload);
-                connection.TryRequest(request, out BacktestResponseWrapper result);
-                if (result?.Backtest != null)
+                var backtest = ApiClient.CreateBacktest(projectId, compileId, backtestName, parameters);
+                if (!string.IsNullOrEmpty(backtest?.BacktestId))
                 {
-                    result.Backtest.Success = result.Success;
-                    result.Backtest.Errors = result.Errors;
-                    return result.Backtest;
+                    return backtest;
                 }
 
-                var errors = string.Join(", ", result?.Errors ?? new List<string> { "no response" });
+                var errors = string.Join(", ", backtest?.Errors ?? new List<string> { "no response" });
                 if (!errors.Contains("slow down", StringComparison.InvariantCultureIgnoreCase) || DateTime.UtcNow > finish)
                 {
                     Assert.Fail($"Could not create backtest '{backtestName}': {errors}");
